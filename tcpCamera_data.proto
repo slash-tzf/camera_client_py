@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package tcpCameraData;
+
+// 消息头，与机器人接口保持一致，便于统一解析
+message MessageHeader {
+  uint32 magic = 1;          // 魔数: 建议 "TCD\0"
+  uint32 message_type = 2;   // 消息类型: 1=请求, 2=响应/推送
+}
+
+// 相机数据顶层消息
+message TcpCameraDataProto {
+  MessageHeader header = 1;
+  CameraFramePayload payload = 2;
+}
+
+// 相机帧数据与统计信息
+message CameraFramePayload {
+  CameraFrame frame = 1;
+  FrameStatistics stats = 2;
+}
+
+// 单帧图像数据
+message CameraFrame {
+  uint32 frame_id = 1;         // 帧号
+  uint32 width = 2;            // 宽度
+  uint32 height = 3;           // 高度
+  string pixel_format = 4;     // 像素格式（如 "jpeg", "png"）
+  bytes image_bytes = 5;       // 完整拼包后的图像数据
+  uint64 capture_timestamp = 6;// 采集时间戳 (ns)
+}
+
+// 帧率与丢包统计
+message FrameStatistics {
+  double fps = 1;              // 当前帧率
+  double drop_rate = 2;        // 丢包率（%）
+  uint64 frames_received = 3;  // 本统计窗口内成功拼好的帧数
+  uint64 frames_dropped = 4;   // 本统计窗口内丢失的帧数
+}
