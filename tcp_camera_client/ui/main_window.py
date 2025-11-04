@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -49,8 +50,12 @@ class MainWindow(QMainWindow):
         project_root = Path(__file__).resolve().parents[2]  # Navigate up to project root
         log_dir = project_root / "log"
         log_dir.mkdir(parents=True, exist_ok=True)
-        history_path = log_dir / "stats_history.csv"
+        
+        # 每次启动创建新的 CSV 文件，文件名包含启动时间
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        history_path = log_dir / f"stats_history_{timestamp}.csv"
         self._stats_tracker = StatsTracker(persist_path=history_path)
+        LOG.info("Statistics will be saved to: %s", history_path)
 
         self._client.connected.connect(self._on_connected)
         self._client.disconnected.connect(self._on_disconnected)
@@ -60,6 +65,11 @@ class MainWindow(QMainWindow):
 
         self._current_pixmap: Optional[QPixmap] = None
         self._max_chart_points = 150  # Limit chart points for performance
+        
+        # 本地累加的帧统计
+        self._local_frames_received = 0  # 成功接收的帧数
+        self._local_frames_dropped = 0   # 丢失的帧数
+        self._last_frame_id: Optional[int] = None  # 上一次接收的帧ID
 
         self._build_ui()
         self._load_settings()
@@ -240,6 +250,12 @@ class MainWindow(QMainWindow):
         self.connection_status_label.setText("已连接")
         self.connect_button.setEnabled(False)
         self.disconnect_button.setEnabled(True)
+        
+        # 重置本地统计
+        self._local_frames_received = 0
+        self._local_frames_dropped = 0
+        self._last_frame_id = None
+        LOG.info("Reset local frame statistics")
 
     def _on_disconnected(self) -> None:
         LOG.info("Socket disconnected")
@@ -295,6 +311,19 @@ class MainWindow(QMainWindow):
         if pixmap is None:
             self.statusBar().showMessage("图像解码失败", 5000)
             return
+        
+        # 更新本地帧统计
+        self._local_frames_received += 1
+        
+        # 检测丢失的帧（基于 frame_id 的跳跃）
+        if self._last_frame_id is not None and frame.frame_id > self._last_frame_id + 1:
+            dropped = frame.frame_id - self._last_frame_id - 1
+            self._local_frames_dropped += dropped
+            LOG.warning("Detected %d dropped frames (last: %d, current: %d)", 
+                       dropped, self._last_frame_id, frame.frame_id)
+        
+        self._last_frame_id = frame.frame_id
+        
         self._current_pixmap = pixmap
         self.last_frame_id_label.setText(str(frame.frame_id))
         self.capture_timestamp_label.setText(str(frame.capture_timestamp))
@@ -305,10 +334,22 @@ class MainWindow(QMainWindow):
 
     def _update_stats(self, stats: tcpCamera_data_pb2.FrameStatistics) -> None:
         self.fps_label.setText(f"{stats.fps:.2f}" if stats.fps else "-")
-        self.drop_rate_label.setText(f"{stats.drop_rate:.2f}%" if stats.drop_rate else "-")
-        self.frames_received_label.setText(str(stats.frames_received) if stats.frames_received else "-")
-        self.frames_dropped_label.setText(str(stats.frames_dropped) if stats.frames_dropped else "-")
-        self._stats_tracker.add_sample(stats.fps, stats.drop_rate)
+        
+        # 计算本地丢包率：丢失帧数 / (成功帧数 + 丢失帧数) * 100
+        total_frames = self._local_frames_received + self._local_frames_dropped
+        if total_frames > 0:
+            local_drop_rate = (self._local_frames_dropped / total_frames) * 100
+            self.drop_rate_label.setText(f"{local_drop_rate:.2f}%")
+        else:
+            local_drop_rate = 0.0
+            self.drop_rate_label.setText("0.00%")
+        
+        # 成功帧数和丢失帧数使用本地累加值
+        self.frames_received_label.setText(str(self._local_frames_received))
+        self.frames_dropped_label.setText(str(self._local_frames_dropped))
+        
+        # 使用本地计算的丢包率存入统计
+        self._stats_tracker.add_sample(stats.fps, local_drop_rate)
         self._refresh_stats_chart()
 
     def _refresh_stats_chart(self) -> None:

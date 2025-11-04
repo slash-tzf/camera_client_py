@@ -97,7 +97,7 @@ def build_message(frame_id: int, config: ServerConfig) -> bytes:
     stats.frames_dropped = max(0, frame_id // 20 - 1)
 
     encoded = message.SerializeToString()
-    return struct.pack(">I", len(encoded)) + encoded
+    return struct.pack("<I", len(encoded)) + encoded
 
 
 def generate_image(width: int, height: int, frame_id: int) -> Tuple[bytes, str]:

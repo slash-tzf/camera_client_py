@@ -131,7 +131,7 @@ class TcpCameraClient(QObject):
             if self._expected_size is None:
                 if len(self._buffer) < 4:
                     return
-                self._expected_size = struct.unpack(">I", self._buffer[:4])[0]
+                self._expected_size = struct.unpack("<I", self._buffer[:4])[0]
                 del self._buffer[:4]
                 if self._expected_size <= 0:
                     LOG.warning("Received invalid message length: %d", self._expected_size)
